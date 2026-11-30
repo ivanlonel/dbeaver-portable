@@ -24,7 +24,7 @@ repos:
           - --locked
 
   - repo: https://github.com/tsvikas/sync-with-uv
-    rev: v0.6.0
+    rev: v0.7.0
     hooks:
       - id: sync-with-uv
 
@@ -121,7 +121,7 @@ repos:
           - wcwidth==0.9.5  # sync-with-uv
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.2
+    rev: v2.31.3
     hooks:
       - id: pyproject-fmt
 
@@ -134,7 +134,7 @@ repos:
       - id: ruff-format
 
   - repo: https://github.com/PyCQA/pylint
-    rev: v4.1.4
+    rev: v4.1.5
     hooks:
       - id: pylint
         # pylint's inference and import-order engines, pinned so they change only with uv.lock.
