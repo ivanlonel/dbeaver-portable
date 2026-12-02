@@ -72,8 +72,8 @@ Verified on DBeaver 26.2.4. When a new release breaks the build, suspect these f
 
 ```text
 just bootstrap                              # once after cloning: .venv and git hooks
-just check                                  # format, lint, type-check, then pytest
-just prek                                   # every pre-commit hook, as CI runs them
+just check                                  # format, lint, type-check, then pytest; no mdformat
+just prek                                   # every pre-commit hook, as CI runs them; run before committing
 just test -k maven                          # pytest; installer tests use Windows PowerShell 5.1
 just build --datasources none --keep-work   # a real build (network; takes minutes)
 just capture-settings                       # refresh defaults/, then review git diff
