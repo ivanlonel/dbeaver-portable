@@ -66,6 +66,13 @@ def _parser() -> argparse.ArgumentParser:
         " provider/driver ids from --list-drivers (default: ask)",
     )
     build.add_argument(
+        "--extensions",
+        nargs="+",
+        metavar="ID",
+        help="update-site extensions to install: 'all', 'none' or ids such as git, office,"
+        " debug (default: ask, all checked)",
+    )
+    build.add_argument(
         "--list-drivers",
         action="store_true",
         help="list the drivers of the latest release and exit",
@@ -184,12 +191,37 @@ def _choose_drivers(
     return chosen
 
 
+def _choose_extensions(
+    names: list[str] | None, features: Sequence[distribution.Feature]
+) -> list[distribution.Feature]:
+    """Return the update-site features to install; all of them unless told otherwise."""
+    if names is None:
+        if not features or not sys.stdin.isatty():
+            return list(features)
+        width = max(len(f.key) for f in features)
+        choices = [
+            questionary.Choice(f"{f.key:<{width}}  {f.name}", value=f, checked=True)
+            for f in features
+        ]
+        return _checkbox("Extensions to install:", choices)
+    if [n.lower() for n in names] == ["none"]:
+        return []
+    if [n.lower() for n in names] == ["all"]:
+        return list(features)
+    by_name = {n.lower(): f for f in features for n in (f.key, f.unit_id)}
+    if unknown := [n for n in names if n.lower() not in by_name]:
+        msg = f"unknown extensions {unknown}; choose from {[f.key for f in features]}"
+        raise PortableError(msg)
+    return list(dict.fromkeys(by_name[n.lower()] for n in names))
+
+
 def _assemble(
     zip_path: Path,
     version: str,
     work: Path,
     data_sources: dict[str, Any] | None,
     targets: Sequence[tuple[str, str]],
+    features: Sequence[distribution.Feature],
 ) -> Path:
     package = work / "package" / PACKAGE_DIR
     log.info("Extracting %s", zip_path.name)
@@ -198,7 +230,6 @@ def _assemble(
     if product.version != version:
         msg = f"{zip_path.name} contains DBeaver {product.version}, not {version}"
         raise PortableError(msg)
-    features = distribution.update_site_features()
     distribution.check_matches(features, product)
     distribution.install_features(app, features, work)
     log.info("Removing runtime state and build paths from the app")
@@ -270,6 +301,7 @@ def _build(args: argparse.Namespace) -> int:
         msg = f"{archive} already exists; pass --force to overwrite it"
         raise PortableError(msg)
     zip_path = distribution.download_zip(version)  # before the prompts, so they come together
+    features = _choose_extensions(args.extensions, distribution.update_site_features())
     data_sources = _choose_data_sources(args.datasources, args.profile)
     targets = _choose_drivers(
         args.drivers,
@@ -283,7 +315,7 @@ def _build(args: argparse.Namespace) -> int:
         if found := [t for t in tokens if t.lower() in selected]:
             msg = f"the selected data sources contain machine-specific paths: {found}"
             raise PortableError(msg)
-        package = _assemble(zip_path, version, work, data_sources, targets)
+        package = _assemble(zip_path, version, work, data_sources, targets, features)
         if leaks := scrub.find_leaks(package, tokens):
             lines = "\n".join(
                 f"  {leak.path.relative_to(package)}: {leak.token}" for leak in leaks

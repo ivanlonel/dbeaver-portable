@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import override
 lazy from collections.abc import Iterable, Sequence
@@ -34,6 +34,7 @@ PROFILE_REPOSITORIES = (
 PROPERTIES_ESCAPE = re.compile(r"\\(.)")
 REPOSITORY_KEY = re.compile(r"repositories/([^/]+)/([^/]+)")
 CATEGORY_PROPERTY = "org.eclipse.equinox.p2.type.category"
+NAME_PROPERTY = "org.eclipse.equinox.p2.name"
 ROOT_PROPERTY = "org.eclipse.equinox.p2.type.root"
 INSTALL_FOLDER_PROPERTY = "org.eclipse.equinox.p2.installFolder"
 EXACT_RANGE = re.compile(r"\[([^,\]]+),\1\]")
@@ -59,6 +60,12 @@ class Feature:
 
     unit_id: str
     version: str
+    name: str = field(default="", compare=False)  # the p2 display name
+
+    @property
+    def key(self) -> str:
+        """Return the short id the command line takes (git for org.jkiss.dbeaver.git.feature)."""
+        return self.unit_id.removesuffix(".feature.feature.group").rpartition(".")[2]
 
     @override
     def __str__(self) -> str:
@@ -195,16 +202,22 @@ def read_product(app_dir: Path) -> Product:
 
 def category_features(content: Element) -> list[Feature]:
     """Return every feature group a p2 category requires, minus the Eclipse-IDE integration."""
+    units = {
+        unit.get("id", ""): {
+            p.get("name"): p.get("value") for p in unit.findall("properties/property")
+        }
+        for unit in content.iter("unit")
+    }
     features: set[Feature] = set()
     for unit in content.iter("unit"):
-        properties = {p.get("name"): p.get("value") for p in unit.findall("properties/property")}
-        if properties.get(CATEGORY_PROPERTY) != "true":
+        if units[unit.get("id", "")].get(CATEGORY_PROPERTY) != "true":
             continue
         for required in unit.findall("requires/required"):
             name = required.get("name", "")
             exact = EXACT_RANGE.fullmatch(required.get("range", ""))
             if name.endswith(".feature.group") and name != IDE_FEATURE and exact:
-                features.add(Feature(name, exact.group(1)))
+                label = units.get(name, {}).get(NAME_PROPERTY) or name
+                features.add(Feature(name, exact.group(1), label))
     return sorted(features)
 
 
@@ -258,8 +271,8 @@ def known_repositories(app_dir: Path) -> list[str]:
     for line in path.read_text("utf-8").splitlines() if path.is_file() else []:
         key, _, value = line.partition("=")
         if match := REPOSITORY_KEY.fullmatch(key):
-            name, field = match.groups()
-            sites.setdefault(name, {})[field] = PROPERTIES_ESCAPE.sub(r"\1", value.strip())
+            name, attribute = match.groups()
+            sites.setdefault(name, {})[attribute] = PROPERTIES_ESCAPE.sub(r"\1", value.strip())
     return [
         site["uri"]
         for site in sites.values()
