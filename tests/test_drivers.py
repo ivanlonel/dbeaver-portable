@@ -1,12 +1,14 @@
 """Tests for driver definitions, drivers.xml rendering and the drivers-folder self-check."""
 
+import io
+import zipfile
 lazy from pathlib import Path
 lazy from xml.etree.ElementTree import Element
 
 import pytest
 from defusedxml import ElementTree
 
-from dbeaver_portable import drivers
+from dbeaver_portable import drivers, net
 
 LICENSE_URL = "https://raw.githubusercontent.com/duckdb/duckdb/master/LICENSE"
 PLUGIN_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -28,7 +30,7 @@ PLUGIN_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
   <extension point="org.jkiss.dbeaver.dataSourceProvider">
     <datasource id="postgresql">
       <drivers>
-        <driver id="postgres-jdbc">
+        <driver id="postgres-jdbc" label="PostgreSQL">
           <file type="jar" path="maven:/org.postgresql:postgresql:RELEASE[42.7.13]"
                 bundle="!drivers.postgresql"/>
           <file type="jar" path="maven:/net.postgis:postgis-jdbc:RELEASE[2.5.0]"
@@ -48,6 +50,9 @@ PLUGIN_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
             <file type="lib" name="libpq.dll"/>
           </dist>
           <dist os="macosx" targetPath="clients/postgresql/mac/18" remotePath="repo:/mac"/>
+        </client>
+        <client id="postgresql_mac_only">
+          <dist os="macosx" targetPath="clients/other/mac" remotePath="repo:/other"/>
         </client>
       </nativeClients>
     </datasource>
@@ -92,6 +97,20 @@ def _library(*files: drivers.DriverFile, version: str | None = None) -> drivers.
     )
 
 
+def test_zip_plugin_documents_reads_bundles_in_place(tmp_path: Path) -> None:
+    """Read plugin.xml from bundle jars and folders inside the zip; ignore other bundles."""
+    jar = io.BytesIO()
+    with zipfile.ZipFile(jar, "w") as bundle:
+        bundle.writestr("plugin.xml", PLUGIN_XML)
+    release = tmp_path / "release.zip"
+    with zipfile.ZipFile(release, "w") as archive:
+        archive.writestr("dbeaver/plugins/org.jkiss.dbeaver.ext.a_1.0.jar", jar.getvalue())
+        archive.writestr("dbeaver/plugins/org.jkiss.dbeaver.ext.b_1.0/plugin.xml", PLUGIN_XML)
+        archive.writestr("dbeaver/plugins/org.eclipse.core_1.0.jar", jar.getvalue())
+    documents = drivers.zip_plugin_documents(release)
+    assert [len(drivers.list_drivers([d])) for d in documents] == [2, 2]
+
+
 def test_find_drivers_applies_bundle_and_platform_filters() -> None:
     """Keep only files for CE on win32/x86_64; the arm64 jar and bundled folders drop out."""
     duckdb, postgres = drivers.find_drivers(
@@ -113,13 +132,37 @@ def test_find_drivers_reports_missing_definitions() -> None:
         drivers.find_drivers(_documents(), [("mysql", "mysql8")])
 
 
-def test_find_client_picks_the_newest_windows_dist() -> None:
-    """Choose the highest client version DBeaver offers for Windows."""
-    assert drivers.find_client(_documents()) == drivers.ClientDist(
-        "clients/postgresql/win/17",
-        "repo:/drivers/postgresql/client/win/17",
-        ("psql.exe", "libpq.dll"),
+def test_find_drivers_appends_defined_extras_once() -> None:
+    """Add extra drivers after the targets, skipping undefined and repeated ones."""
+    found = drivers.find_drivers(
+        _documents(),
+        [("postgresql", "postgres-jdbc")],
+        extra=[("generic", "custom"), ("duckdb", "duckdb_jdbc"), ("postgresql", "postgres-jdbc")],
     )
+    assert [(d.provider, d.driver_id) for d in found] == [
+        ("postgresql", "postgres-jdbc"),
+        ("duckdb", "duckdb_jdbc"),
+    ]
+
+
+def test_list_drivers_sorts_and_labels() -> None:
+    """List every defined driver by key, falling back to the id when there is no label."""
+    assert drivers.list_drivers(_documents()) == [
+        (("duckdb", "duckdb_jdbc"), "duckdb_jdbc"),
+        (("postgresql", "postgres-jdbc"), "PostgreSQL"),
+    ]
+
+
+def test_find_clients_follow_providers() -> None:
+    """Take each client of the given providers at its newest Windows version; skip the rest."""
+    assert drivers.find_clients(_documents(), {"postgresql"}) == [
+        drivers.ClientDist(
+            "clients/postgresql/win/17",
+            "repo:/drivers/postgresql/client/win/17",
+            ("psql.exe", "libpq.dll"),
+        )
+    ]
+    assert not drivers.find_clients(_documents(), {"duckdb"})
 
 
 @pytest.mark.parametrize(
@@ -210,3 +253,21 @@ def test_verify_reports_drift(tmp_path: Path) -> None:
     assert "CRC mismatch for maven/a-1.jar" in message
     assert "missing maven/b-1.jar" in message
     assert "not recorded in drivers.xml: maven/stale-0.jar" in message
+
+
+def test_download_client_leaves_out_a_client_missing_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drop every file of a client when the repository lacks one of them."""
+
+    def download(url: str, path: Path, **_: object) -> Path:
+        if url.endswith("libpq.dll"):
+            raise FileNotFoundError(url)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"exe")
+        return path
+
+    monkeypatch.setattr(net, "download", download)
+    dist = drivers.ClientDist("clients/pg/17", "repo:/pg/17", ("psql.exe", "libpq.dll"))
+    assert not drivers.download_client(dist, tmp_path)
+    assert not (tmp_path / "clients" / "pg" / "17").exists()

@@ -10,7 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-lazy from collections.abc import Sequence
+lazy from collections.abc import Collection, Sequence
+
+import questionary
 
 from dbeaver_portable import PortableError, distribution, drivers, installer, maven, profile, scrub
 
@@ -25,6 +27,14 @@ EXIT_INTERRUPTED = 130
 def _live_profile() -> Path:
     appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return Path(appdata) / "DBeaverData"
+
+
+def _driver_key(value: str) -> tuple[str, str]:
+    provider, _, driver = value.partition("/")
+    if not provider or not driver:
+        msg = f"expected PROVIDER/DRIVER, such as postgresql/postgres-jdbc: {value!r}"
+        raise PortableError(msg)
+    return provider, driver
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -47,6 +57,18 @@ def _parser() -> argparse.ArgumentParser:
         nargs="+",
         metavar="NAME",
         help="data sources to include: 'all', 'none' or names/ids (default: ask)",
+    )
+    build.add_argument(
+        "--drivers",
+        nargs="+",
+        metavar="PROVIDER/DRIVER",
+        help="drivers to include besides those the chosen data sources use: 'all', 'none' or"
+        " provider/driver ids from --list-drivers (default: ask)",
+    )
+    build.add_argument(
+        "--list-drivers",
+        action="store_true",
+        help="list the drivers of the latest release and exit",
     )
     build.add_argument(
         "--profile",
@@ -83,23 +105,31 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _checkbox(message: str, choices: Sequence[questionary.Choice]) -> list[Any]:
+    return list(
+        questionary.checkbox(
+            message,
+            choices,
+            use_search_filter=True,  # typing narrows the list, so j/k must stay letters
+            use_jk_keys=False,
+            instruction="(type to filter, space to toggle, enter to confirm)",
+        ).unsafe_ask()  # Ctrl+C raises KeyboardInterrupt instead of returning None
+    )
+
+
 def _prompt(sources: Sequence[profile.DataSource], location: Path) -> list[str]:
     private = [v.lower() for v in scrub.path_variants(Path.home())]
     width = max(len(s.name) for s in sources)
-    print(f"\nData sources in {location}:")
-    for number, source in enumerate(sources, 1):
+    choices = []
+    for source in sources:
         flag = (
             "  <- file inside your user profile"
             if any(p in source.target.lower() for p in private)
             else ""
         )
-        print(f"  {number:>2}  {source.name:<{width}}  {source.driver:<28}  {source.target}{flag}")
-    while True:
-        answer = input("Data sources to include (e.g. 1,3-4, all, none) [none]: ")
-        try:
-            return [sources[i].source_id for i in profile.parse_selection(answer, len(sources))]
-        except ValueError as error:
-            print(f"  {error}")
+        title = f"{source.name:<{width}}  {source.driver:<28}  {source.target}{flag}"
+        choices.append(questionary.Choice(title, value=source.source_id))
+    return _checkbox(f"Data sources in {location} to include:", choices)
 
 
 def _choose_data_sources(names: list[str] | None, profile_dir: Path) -> dict[str, Any] | None:
@@ -118,9 +148,50 @@ def _choose_data_sources(names: list[str] | None, profile_dir: Path) -> dict[str
     return profile.filter_data_sources(document, ids) if ids else None
 
 
-def _assemble(version: str, work: Path, data_sources: dict[str, Any] | None) -> Path:
+def _driver_choices(
+    listed: Sequence[tuple[tuple[str, str], str]], used: Collection[tuple[str, str]]
+) -> list[questionary.Choice]:
+    width = max((len("/".join(key)) for key, _ in listed), default=0)
+    return [
+        questionary.Choice(
+            f"{'/'.join(key):<{width}}  {label}",
+            value=key,
+            disabled="included: a chosen data source uses it" if key in used else None,
+        )
+        for key, label in listed
+    ]
+
+
+def _choose_drivers(
+    names: list[str] | None,
+    listed: Sequence[tuple[tuple[str, str], str]],
+    used: Collection[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Return the drivers to ship besides those the chosen data sources use."""
+    if names is None:
+        if not listed or not sys.stdin.isatty():
+            return []
+        return _checkbox("Drivers to include:", _driver_choices(listed, used))
+    if [n.lower() for n in names] == ["none"]:
+        return []
+    if [n.lower() for n in names] == ["all"]:
+        return [key for key, _ in listed]
+    chosen = [_driver_key(name) for name in names]
+    defined = {key for key, _ in listed}
+    if unknown := ["/".join(key) for key in chosen if key not in defined]:
+        msg = f"DBeaver does not define the drivers {unknown}; see --list-drivers"
+        raise PortableError(msg)
+    return chosen
+
+
+def _assemble(
+    zip_path: Path,
+    version: str,
+    work: Path,
+    data_sources: dict[str, Any] | None,
+    targets: Sequence[tuple[str, str]],
+) -> Path:
     package = work / "package" / PACKAGE_DIR
-    zip_path = distribution.download_zip(version)
     log.info("Extracting %s", zip_path.name)
     app = distribution.extract(zip_path, package)
     product = distribution.read_product(app)
@@ -138,11 +209,15 @@ def _assemble(version: str, work: Path, data_sources: dict[str, Any] | None) -> 
         msg = f"the installation lost {len(missing)} plugin(s), e.g. {missing[0]}"
         raise PortableError(msg)
     home = package / "DBeaverData" / "drivers"
+    # Always present, even when empty: setup.ps1 recognizes a package by this folder.
+    home.mkdir(parents=True, exist_ok=True)
     documents = drivers.plugin_documents(app / "plugins")
-    resolved = drivers.resolve_drivers(
-        drivers.find_drivers(documents), maven.Repository(maven.central_fetch), home
+    found = drivers.find_drivers(
+        documents, targets, extra=profile.used_drivers(data_sources or {})
     )
-    client_files = drivers.download_client(drivers.find_client(documents), home)
+    resolved = drivers.resolve_drivers(found, maven.Repository(maven.central_fetch), home)
+    clients = drivers.find_clients(documents, {driver.provider for driver in found})
+    client_files = [path for client in clients for path in drivers.download_client(client, home)]
     driver_files = drivers.verify(
         home, [lib for _, libs in resolved for lib in libs], client_files
     )
@@ -168,7 +243,18 @@ def _archive(seven_zip: str, package: Path, archive: Path) -> None:
     partial.replace(archive)
 
 
+def _list_drivers(version: str) -> int:
+    listed = drivers.list_drivers(drivers.zip_plugin_documents(distribution.download_zip(version)))
+    width = max((len("/".join(key)) for key, _ in listed), default=0)
+    for key, label in listed:
+        print(f"{'/'.join(key):<{width}}  {label}")
+    return 0
+
+
 def _build(args: argparse.Namespace) -> int:
+    if args.list_drivers:
+        log.info("Looking up the latest DBeaver Community release")
+        return _list_drivers(distribution.latest_version())
     if sys.platform != "win32":
         msg = "building needs Windows: it runs DBeaver's own p2 director"
         raise PortableError(msg)
@@ -183,7 +269,13 @@ def _build(args: argparse.Namespace) -> int:
     if archive.exists() and not args.force:
         msg = f"{archive} already exists; pass --force to overwrite it"
         raise PortableError(msg)
+    zip_path = distribution.download_zip(version)  # before the prompts, so they come together
     data_sources = _choose_data_sources(args.datasources, args.profile)
+    targets = _choose_drivers(
+        args.drivers,
+        drivers.list_drivers(drivers.zip_plugin_documents(zip_path)),
+        profile.used_drivers(data_sources or {}),
+    )
     work = Path(tempfile.mkdtemp(prefix="dbeaver-portable-")).resolve()
     tokens = scrub.leak_tokens(work, Path.cwd(), output_dir)
     try:
@@ -191,7 +283,7 @@ def _build(args: argparse.Namespace) -> int:
         if found := [t for t in tokens if t.lower() in selected]:
             msg = f"the selected data sources contain machine-specific paths: {found}"
             raise PortableError(msg)
-        package = _assemble(version, work, data_sources)
+        package = _assemble(zip_path, version, work, data_sources, targets)
         if leaks := scrub.find_leaks(package, tokens):
             lines = "\n".join(
                 f"  {leak.path.relative_to(package)}: {leak.token}" for leak in leaks

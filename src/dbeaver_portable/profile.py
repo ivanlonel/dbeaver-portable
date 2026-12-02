@@ -121,31 +121,6 @@ def load_data_sources(path: Path) -> tuple[JsonObject, list[DataSource]]:
     return document, sources
 
 
-def parse_selection(answer: str, count: int) -> list[int]:
-    """
-    Turn a prompt answer into zero-based indexes.
-
-    Accepts ``all``, ``none`` (or nothing) and comma-separated numbers or ranges such as ``1,3-4``.
-    """
-    answer = answer.strip().lower()
-    if answer in {"", "none"}:
-        return []
-    if answer == "all":
-        return list(range(count))
-    chosen: set[int] = set()
-    for item in answer.replace(" ", "").split(","):
-        first, _, last = item.partition("-")
-        if not first.isdigit() or (last and not last.isdigit()):
-            msg = f"not a number or range: {item!r}"
-            raise ValueError(msg)
-        start, end = int(first), int(last or first)
-        if not 1 <= start <= end <= count:
-            msg = f"out of range 1-{count}: {item!r}"
-            raise ValueError(msg)
-        chosen.update(range(start - 1, end))
-    return sorted(chosen)
-
-
 def select_named(sources: Iterable[DataSource], names: Iterable[str]) -> list[str]:
     """Return the ids of the sources matching names (ids or case-insensitive display names)."""
     sources = list(sources)
@@ -160,6 +135,12 @@ def select_named(sources: Iterable[DataSource], names: Iterable[str]) -> list[st
             raise ProfileError(msg)
         ids.extend(m for m in matches if m not in ids)
     return ids
+
+
+def used_drivers(document: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Return the (provider, driver) pairs the connections of a data-sources.json use, in order."""
+    connections = (document.get("connections") or {}).values()
+    return list(dict.fromkeys((str(c.get("provider")), str(c.get("driver"))) for c in connections))
 
 
 def _without_secrets(value: Any) -> Any:  # noqa: ANN401 -- arbitrary JSON
