@@ -11,7 +11,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import override
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Sequence
 lazy from xml.etree.ElementTree import Element
 
 from defusedxml import ElementTree
@@ -44,14 +44,6 @@ OUTPUT_TAIL_LINES = 40
 
 class DistributionError(PortableError):
     """The DBeaver distribution or its update site is not in the expected shape."""
-
-
-@dataclass(frozen=True)
-class Product:
-    """Identity of an extracted DBeaver installation, from its .eclipseproduct file."""
-
-    version: str
-    qualifier: str
 
 
 @dataclass(frozen=True, order=True)
@@ -185,19 +177,18 @@ def original_location(zip_path: Path) -> str:
     raise DistributionError(msg)
 
 
-def read_product(app_dir: Path) -> Product:
-    """Return the version and build qualifier of an extracted DBeaver."""
+def read_version(app_dir: Path) -> str:
+    """Return the version of an extracted DBeaver, from its .eclipseproduct file."""
     properties = dict(
         line.split("=", 1)
         for line in (app_dir / ".eclipseproduct").read_text("utf-8").splitlines()
         if "=" in line and not line.startswith("#")
     )
     version = properties.get("version", "").strip()
-    qualifier = properties.get("snapshot", "").strip().rpartition("-")[2]
-    if not version or not qualifier:
-        msg = f"{app_dir / '.eclipseproduct'} lacks version or snapshot"
+    if not version:
+        msg = f"{app_dir / '.eclipseproduct'} lacks a version"
         raise DistributionError(msg)
-    return Product(version, qualifier)
+    return version
 
 
 def category_features(content: Element) -> list[Feature]:
@@ -221,20 +212,39 @@ def category_features(content: Element) -> list[Feature]:
     return sorted(features)
 
 
-def update_site_features(site: str = UPDATE_SITE) -> list[Feature]:
-    """Return the installable features offered by the update site's categories."""
+def site_release(content: Element) -> str:
+    """
+    Return the DBeaver release (major.minor.micro) an update site was built from.
+
+    Extension features have version numbers of their own; the Eclipse-IDE feature has DBeaver's.
+    """
+    for unit in content.iter("unit"):
+        if unit.get("id") == IDE_FEATURE:
+            return ".".join(unit.get("version", "").split(".")[:3])
+    msg = f"the update site has no {IDE_FEATURE} to tell its DBeaver release"
+    raise DistributionError(msg)
+
+
+def update_site_features(version: str, site: str = UPDATE_SITE) -> list[Feature]:
+    """Return the features the update site's categories offer, once it holds DBeaver version."""
     with zipfile.ZipFile(io.BytesIO(net.fetch(site + "content.jar"))) as jar:
-        return category_features(ElementTree.fromstring(jar.read("content.xml")))
+        content = ElementTree.fromstring(jar.read("content.xml"))
+    check_matches(site_release(content), version)
+    return category_features(content)
 
 
-def check_matches(features: Iterable[Feature], product: Product) -> None:
-    """Fail when the update site belongs to a different build than the extracted DBeaver."""
-    stale = [str(f) for f in features if not f.version.endswith(product.qualifier)]
-    if stale:
+def check_matches(release: str, version: str) -> None:
+    """
+    Fail when the update site holds another DBeaver release than version.
+
+    DBeaver may republish the site after the zip with newer build qualifiers but the same version
+    numbers, which installs fine, so only the release numbers count. A patch release (26.2.5.2)
+    keeps the release's three numbers, the most an OSGi version has.
+    """
+    if version.split(".")[:3] != release.split("."):
         msg = (
-            f"the update site does not match DBeaver {product.version}"
-            f" (build {product.qualifier}), probably because a newer release is being"
-            f" published; run the build again: {stale}"
+            f"the update site holds DBeaver {release}, not {version}, probably because a newer"
+            " release is being published; run the build again"
         )
         raise DistributionError(msg)
 
