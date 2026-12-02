@@ -1,6 +1,8 @@
-"""DBeaver driver definitions (plugin.xml), their files, the PostgreSQL client and drivers.xml."""
+"""DBeaver driver definitions (plugin.xml), their files, native clients and drivers.xml."""
 
+import io
 import logging
+import re
 import shutil
 import urllib.parse
 import xml.etree.ElementTree as ET  # building only; every parse goes through defusedxml
@@ -10,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from xml.etree.ElementTree import Element
-lazy from collections.abc import Iterable, Iterator, Sequence
+lazy from collections.abc import Collection, Iterable, Iterator, Sequence
 
 from defusedxml import ElementTree
 
@@ -18,19 +20,9 @@ from dbeaver_portable import PortableError, maven, net
 
 log = logging.getLogger(__name__)
 
-# (provider id, driver id) of every driver the package ships, in drivers.xml order.
-TARGETS: tuple[tuple[str, str], ...] = (
-    ("postgresql", "postgres-jdbc"),
-    ("oracle", "oracle_thin"),
-    ("sqlserver", "microsoft"),
-    ("sqlite", "sqlite_jdbc"),
-    ("mysql", "mysql8"),
-    ("duckdb", "duckdb_jdbc"),
-    ("generic", "msaccess_ucanaccess"),
-    ("generic", "csvjdbc"),
-)
-CLIENT_ID = "postgresql_client"
 PLATFORM_OS, PLATFORM_ARCH = "win32", "x86_64"
+# A DBeaver bundle in a release zip: a jar, or a folder holding plugin.xml.
+ZIP_BUNDLE = re.compile(r"[^/]+/plugins/org\.jkiss\.dbeaver\.[^/]+?(\.jar|/plugin\.xml)")
 DATA_SOURCE_POINT = "org.jkiss.dbeaver.dataSourceProvider"
 MAVEN_PREFIX = "maven:/"
 REPO_PREFIX = "repo:/"
@@ -158,6 +150,27 @@ def plugin_documents(plugins_dir: Path) -> list[Element]:
     return documents
 
 
+def zip_plugin_documents(zip_path: Path) -> list[Element]:
+    """
+    Return the parsed plugin.xml of every DBeaver bundle in a release zip, without extracting it.
+
+    Same bundles as plugin_documents, but only the zip's: drivers that only update-site extensions
+    define are missing (none do today).
+    """
+    documents = []
+    with zipfile.ZipFile(zip_path) as archive:
+        for name in sorted(archive.namelist()):
+            if not (match := ZIP_BUNDLE.fullmatch(name)):
+                continue
+            data = archive.read(name)
+            if match.group(1) == ".jar":
+                with zipfile.ZipFile(io.BytesIO(data)) as jar:
+                    data = jar.read("plugin.xml") if "plugin.xml" in jar.namelist() else b""
+            if data:
+                documents.append(ElementTree.fromstring(data))
+    return documents
+
+
 def _matches_platform(file: Element) -> bool:
     family = file.get("os")
     if family is None:
@@ -177,11 +190,7 @@ def _libraries(driver: Element) -> Iterator[Library]:
             yield Library(file.get("type", "jar"), path, file.get("ignore-dependencies") == "true")
 
 
-def find_drivers(
-    documents: Iterable[Element], targets: Sequence[tuple[str, str]] = TARGETS
-) -> list[Driver]:
-    """Return the definitions of the target drivers, in targets order."""
-    found: dict[tuple[str, str], Driver] = {}
+def _driver_elements(documents: Iterable[Element]) -> Iterator[tuple[tuple[str, str], Element]]:
     for document in documents:
         for extension in document.iter("extension"):
             if extension.get("point") != DATA_SOURCE_POINT:
@@ -189,34 +198,67 @@ def find_drivers(
             for source in extension.findall("datasource"):
                 provider = source.get("id", "")
                 for element in source.findall("drivers/driver"):
-                    key = (provider, element.get("id", ""))
-                    if key in targets:
-                        found[key] = Driver(*key, tuple(_libraries(element)))
+                    yield (provider, element.get("id", "")), element
+
+
+def list_drivers(documents: Iterable[Element]) -> list[tuple[tuple[str, str], str]]:
+    """Return the (provider, driver) key and label of every driver defined, sorted by key."""
+    return sorted(
+        (key, element.get("label") or key[1]) for key, element in _driver_elements(documents)
+    )
+
+
+def find_drivers(
+    documents: Iterable[Element],
+    targets: Sequence[tuple[str, str]],
+    extra: Iterable[tuple[str, str]] = (),
+) -> list[Driver]:
+    """
+    Return the definitions of the target drivers, in targets order, then those of extra.
+
+    A target this DBeaver version does not define is an error; an extra one (such as a
+    user-defined driver of a shipped data source) is skipped.
+    """
+    found = dict(_driver_elements(documents))
     missing = [f"{p}/{d}" for p, d in targets if (p, d) not in found]
     if missing:
-        msg = f"this DBeaver version does not define the drivers {missing}"
+        msg = f"this DBeaver version does not define the drivers {missing} (see --list-drivers)"
         raise DriverError(msg)
-    return [found[key] for key in targets]
+    keys = list(dict.fromkeys(targets))
+    for key in extra:
+        if key not in found:
+            log.info("Skipping driver %s/%s: this DBeaver version does not define it", *key)
+        elif key not in keys:
+            keys.append(key)
+    return [Driver(*key, tuple(_libraries(found[key]))) for key in keys]
 
 
-def find_client(documents: Iterable[Element], client_id: str = CLIENT_ID) -> ClientDist:
-    """Return the newest Windows x86-64 distribution of a native client."""
-    dists = [
-        ClientDist(
-            dist.get("targetPath", ""),
-            dist.get("remotePath", ""),
-            tuple(f.get("name", "") for f in dist.findall("file")),
+def find_clients(documents: Iterable[Element], providers: Collection[str]) -> list[ClientDist]:
+    """Return the newest Windows x86-64 dist of every native client the providers declare."""
+    dists: dict[str, list[ClientDist]] = {}
+    for document in documents:
+        for source in document.iter("datasource"):
+            if source.get("id") not in providers:
+                continue
+            for client in source.findall("nativeClients/client"):
+                dists.setdefault(client.get("id", ""), []).extend(
+                    ClientDist(
+                        dist.get("targetPath", ""),
+                        dist.get("remotePath", ""),
+                        tuple(f.get("name", "") for f in dist.findall("file")),
+                    )
+                    for dist in client.findall("dist")
+                    if dist.get("os") == PLATFORM_OS and dist.get("arch") in {None, PLATFORM_ARCH}
+                )
+    clients = []
+    for client_id, candidates in sorted(dists.items()):
+        if not candidates:
+            log.info("Skipping the native client %s: it has no Windows distribution", client_id)
+            continue
+        clients.append(
+            max(candidates, key=lambda d: maven.numeric_key(PurePosixPath(d.target_path).name))
         )
-        for document in documents
-        for client in document.iter("client")
-        if client.get("id") == client_id
-        for dist in client.findall("dist")
-        if dist.get("os") == PLATFORM_OS and dist.get("arch") in {None, PLATFORM_ARCH}
-    ]
-    if not dists:
-        msg = f"no Windows distribution of the {client_id} native client"
-        raise DriverError(msg)
-    return max(dists, key=lambda d: maven.numeric_key(PurePosixPath(d.target_path).name))
+    return clients
 
 
 @dataclass(frozen=True)
@@ -317,12 +359,25 @@ def resolve_drivers(
 
 
 def download_client(dist: ClientDist, home: Path) -> list[str]:
-    """Download a native client into home and return its files' home-relative paths."""
+    """
+    Download a native client into home and return its files' home-relative paths.
+
+    A client DBeaver's repository lacks a file of is removed again and returns no paths.
+    """
     base = REPO_URL + dist.remote_path.removeprefix(REPO_PREFIX).strip("/") + "/"
     relatives = [PurePosixPath(dist.target_path, name).as_posix() for name in dist.files]
     log.info("Downloading the native client %s (%d files)", dist.target_path, len(relatives))
-    with ThreadPoolExecutor(DOWNLOAD_WORKERS) as pool:
-        list(pool.map(lambda r: net.download(base + PurePosixPath(r).name, home / r), relatives))
+    try:
+        with ThreadPoolExecutor(DOWNLOAD_WORKERS) as pool:
+            list(
+                pool.map(lambda r: net.download(base + PurePosixPath(r).name, home / r), relatives)
+            )
+    except FileNotFoundError as error:
+        # DBeaver's own download would fail the same way (e.g. MySQL 8 in 26.3.0), so the package
+        # leaves this client out rather than failing.
+        log.warning("Leaving out the native client %s: %s is missing", dist.target_path, error)
+        shutil.rmtree(home / dist.target_path, ignore_errors=True)
+        return []
     return relatives
 
 

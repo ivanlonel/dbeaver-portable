@@ -4,11 +4,11 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-`dbeaver-portable` builds `DBeaver-<version>.7z`, a no-admin DBeaver Community package for
-Windows: the latest release with every update-site extension, the drivers in `drivers.TARGETS`
-with a generated `drivers.xml`, DBeaver's PostgreSQL client, the curated `defaults/`, optional
-data sources and the `installer/` scripts. Python 3.15 with uv, tasks in the `justfile` (pwsh),
-hooks run by prek. The README covers usage and the package layout.
+`dbeaver-portable` builds `DBeaver-<version>.7z`, a no-admin DBeaver Community package for Windows:
+the latest release with every update-site extension, the drivers the shipped data sources use plus
+those named with `--drivers`, with a generated `drivers.xml`, their providers' native clients, the
+curated `defaults/`, optional data sources and the `installer/` scripts. Python 3.15 with uv, tasks
+in the `justfile` (pwsh), hooks run by prek. The README covers usage and the package layout.
 
 ## Rules
 

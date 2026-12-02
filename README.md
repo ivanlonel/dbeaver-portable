@@ -1,8 +1,8 @@
 # dbeaver-portable
 
 Build a self-contained, no-admin [DBeaver Community](https://dbeaver.io) package for Windows: the
-latest release with its extensions, ready-to-use JDBC drivers, the PostgreSQL client tools, curated
-default settings, optional data sources and a one-step installer, all in a single `.7z`.
+latest release with its extensions, ready-to-use JDBC drivers and their native client tools,
+curated default settings, optional data sources and a one-step installer, all in a single `.7z`.
 
 ## Why
 
@@ -15,11 +15,13 @@ This tool rebuilds the package from scratch on every run:
 
 - **Plugins**: installs every extension the DBeaver update site lists (Git, Office, Debugger…)
   with DBeaver's own p2 director, without opening the GUI.
-- **Drivers**: reads each driver's library list from the new DBeaver version itself, takes the
-  latest stable version from Maven Central (no previews; same flavor as DBeaver's tested default,
-  such as `.jre11`), resolves dependencies the way Maven does, and *generates* `drivers.xml` from
-  exactly what it downloaded. A self-check refuses to package if the two ever disagree.
-- **PostgreSQL client**: `psql`, `pg_dump` and `pg_restore` from DBeaver's own repository, so
+- **Drivers**: ships the drivers the chosen data sources use, plus any named with `--drivers`.
+  Reads each driver's library list from the new DBeaver version itself, takes the latest stable
+  version from Maven Central (no previews; same flavor as DBeaver's tested default, such as
+  `.jre11`), resolves dependencies the way Maven does, and *generates* `drivers.xml` from exactly
+  what it downloaded. A self-check refuses to package if the two ever disagree.
+- **Native clients**: `psql`, `pg_dump` and `pg_restore` with PostgreSQL-family drivers, `mysql`,
+  `mysqldump` and `mariadb-dump` with MySQL and MariaDB drivers, from DBeaver's own repository, so
   backups and restores work offline.
 - **Defaults**: a small, reviewable overlay of deliberate settings (theme, formats, language,
   connection types…) instead of a profile snapshot. DBeaver regenerates everything else.
@@ -44,13 +46,15 @@ just build       # build DBeaver-<version>.7z in the current folder
 
 `just build --help` lists the options:
 
-| Option                           | Meaning                                                                        |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| `--datasources all\|none\|NAME…` | Data sources to include, by name or id; asks when omitted                      |
-| `--profile DIR`                  | DBeaverData folder to take data sources from (default `%APPDATA%\DBeaverData`) |
-| `--output-dir DIR`               | Folder for the archive (default: the current folder)                           |
-| `--force`                        | Overwrite an existing archive                                                  |
-| `--keep-work`                    | Keep the work folder for inspection                                            |
+| Option                                  | Meaning                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------- |
+| `--datasources all\|none\|NAME…`        | Data sources to include, by name or id; asks when omitted                       |
+| `--drivers all\|none\|PROVIDER/DRIVER…` | Drivers to include besides those the chosen data sources use; asks when omitted |
+| `--list-drivers`                        | List the drivers of the latest release and exit                                 |
+| `--profile DIR`                         | DBeaverData folder to take data sources from (default `%APPDATA%\DBeaverData`)  |
+| `--output-dir DIR`                      | Folder for the archive (default: the current folder)                            |
+| `--force`                               | Overwrite an existing archive                                                   |
+| `--keep-work`                           | Keep the work folder for inspection                                             |
 
 Downloads are cached in `%LOCALAPPDATA%\dbeaver-portable\cache`.
 
@@ -60,7 +64,7 @@ Downloads are cached in `%LOCALAPPDATA%\dbeaver-portable\cache`.
 dbeaver\
 ├─ instalar.cmd          ← what users run
 ├─ dbeaver\              ← DBeaver, plus portable\ (installer, defaults, drivers.xml, data sources)
-└─ DBeaverData\drivers\  ← driver jars, licenses and the PostgreSQL client
+└─ DBeaverData\drivers\  ← driver jars, licenses and native clients
 ```
 
 `instalar.cmd` needs no admin rights and talks to the user in Brazilian Portuguese. It:

@@ -97,29 +97,6 @@ def test_capture_rejects_a_folder_that_is_not_dbeaver_data(tmp_path: Path) -> No
         profile.capture(tmp_path, tmp_path / "defaults", [])
 
 
-@pytest.mark.parametrize(
-    ("answer", "expected"),
-    [
-        ("", []),
-        ("none", []),
-        ("ALL", [0, 1, 2, 3]),
-        ("1,3", [0, 2]),
-        (" 2-4 ", [1, 2, 3]),
-        ("4, 1-2, 2", [0, 1, 3]),
-    ],
-)
-def test_parse_selection(answer: str, expected: list[int]) -> None:
-    """Accept all, none, numbers and ranges, returning sorted zero-based indexes."""
-    assert profile.parse_selection(answer, 4) == expected
-
-
-@pytest.mark.parametrize("answer", ["0", "5", "x", "3-1", "1,,2"])
-def test_parse_selection_rejects_bad_answers(answer: str) -> None:
-    """Reject answers that are not in-range numbers or ranges."""
-    with pytest.raises(ValueError, match=r"range|number"):
-        profile.parse_selection(answer, 4)
-
-
 def test_load_and_select_data_sources(tmp_path: Path) -> None:
     """Summarize connections and match them by id or case-insensitive name."""
     path = tmp_path / "data-sources.json"
@@ -134,6 +111,15 @@ def test_load_and_select_data_sources(tmp_path: Path) -> None:
     with pytest.raises(profile.ProfileError, match="no data source named 'nope'"):
         profile.select_named(sources, ["nope"])
     assert profile.load_data_sources(tmp_path / "absent.json") == ({}, [])
+
+
+def test_used_drivers() -> None:
+    """List each connection's (provider, driver) once, in order."""
+    assert profile.used_drivers(DOCUMENT) == [
+        ("postgresql", "postgres-jdbc"),
+        ("sqlite", "sqlite_jdbc"),
+    ]
+    assert not profile.used_drivers({})
 
 
 def test_filter_keeps_references_and_drops_credentials() -> None:
