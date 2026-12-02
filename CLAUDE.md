@@ -40,6 +40,9 @@ Verified on DBeaver 26.2.4. When a new release breaks the build, suspect these f
   (`plugins/`, `features/`, `artifacts.xml`, `content.xml`), not in the app's `plugins/`, and
   `bundles.info` points there. It looks like OSGi cache but must ship: `scrub.scrub_app` keeps
   every pool `bundles.info` references, and the build fails on `scrub.missing_bundles`.
+- **Update site.** Only `update/ce/latest/` exists, and DBeaver may republish it after the zip with
+  newer build qualifiers but the same version numbers; that installs fine. `check_matches` compares
+  the release numbers of the Eclipse-IDE feature (`site_release`) and the zip, never qualifiers.
 - **p2 repositories.** The update site alone is not enough: the Debugger needs
   `org.eclipse.debug.ui` from the Eclipse release train (the director exits 13 without it).
   `distribution.install_features` also passes the enabled sites that the zip's p2 profile

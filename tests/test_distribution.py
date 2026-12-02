@@ -25,6 +25,7 @@ CONTENT_XML = f"""<repository>
         <required name="loose.feature.group" range="[1.0,2.0)"/>
       </requires>
     </unit>
+    <unit id="org.jkiss.dbeaver.ide.feature.feature.group" version="26.2.4.{QUALIFIER}"/>
     <unit id="org.jkiss.dbeaver.git.feature.feature.group" version="1.0.178.{QUALIFIER}">
       <properties>
         <property name="org.eclipse.equinox.p2.name" value="DBeaver Git support"/>
@@ -76,16 +77,19 @@ def test_release_version_rejects_bad_metadata(xml: str, match: str) -> None:
         distribution.release_version(ElementTree.fromstring(xml))
 
 
-def test_check_matches_rejects_features_of_another_build() -> None:
-    """Refuse an update site that belongs to a different build than the zip."""
-    product = distribution.Product("26.2.4", QUALIFIER)
-    distribution.check_matches(
-        [distribution.Feature("f.feature.group", f"1.0.{QUALIFIER}")], product
-    )
+def test_site_release_reads_the_ide_feature() -> None:
+    """Tell the site's DBeaver release by the Eclipse-IDE feature, without its qualifier."""
+    assert distribution.site_release(ElementTree.fromstring(CONTENT_XML)) == "26.2.4"
+    with pytest.raises(distribution.DistributionError, match="no org"):
+        distribution.site_release(ElementTree.fromstring("<repository/>"))
+
+
+def test_check_matches_compares_releases_not_builds() -> None:
+    """Accept the same release, patches included; refuse another release."""
+    distribution.check_matches("26.2.4", "26.2.4")
+    distribution.check_matches("26.2.5", "26.2.5.2")
     with pytest.raises(distribution.DistributionError, match="run the build again"):
-        distribution.check_matches(
-            [distribution.Feature("f.feature.group", "1.0.209912312359")], product
-        )
+        distribution.check_matches("26.2.5", "26.2.4")
 
 
 def _zip(path: Path, entries: dict[str, bytes]) -> Path:
@@ -96,7 +100,7 @@ def _zip(path: Path, entries: dict[str, bytes]) -> Path:
 
 
 def test_extract_writes_the_app_folder_and_reads_the_product(tmp_path: Path) -> None:
-    """Extract the zip's dbeaver folder and read its version and build qualifier."""
+    """Extract the zip's dbeaver folder and read its version."""
     eclipseproduct = f"name=DBeaver\nversion=26.2.4\nsnapshot=26.2.4-{QUALIFIER}\n".encode()
     zip_path = _zip(
         tmp_path / "dbeaver.zip",
@@ -105,7 +109,7 @@ def test_extract_writes_the_app_folder_and_reads_the_product(tmp_path: Path) -> 
     app = distribution.extract(zip_path, tmp_path / "out")
     assert app == (tmp_path / "out" / "dbeaver").resolve()
     assert (app / "plugins" / "a.jar").read_bytes() == b"jar"
-    assert distribution.read_product(app) == distribution.Product("26.2.4", QUALIFIER)
+    assert distribution.read_version(app) == "26.2.4"
     assert distribution.pristine_files(zip_path) == {".eclipseproduct", "plugins/a.jar"}
 
 

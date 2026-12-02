@@ -226,11 +226,9 @@ def _assemble(
     package = work / "package" / PACKAGE_DIR
     log.info("Extracting %s", zip_path.name)
     app = distribution.extract(zip_path, package)
-    product = distribution.read_product(app)
-    if product.version != version:
-        msg = f"{zip_path.name} contains DBeaver {product.version}, not {version}"
+    if (shipped := distribution.read_version(app)) != version:
+        msg = f"{zip_path.name} contains DBeaver {shipped}, not {version}"
         raise PortableError(msg)
-    distribution.check_matches(features, product)
     distribution.install_features(app, features, work)
     log.info("Removing runtime state and build paths from the app")
     scrub.scrub_app(
@@ -301,7 +299,7 @@ def _build(args: argparse.Namespace) -> int:
         msg = f"{archive} already exists; pass --force to overwrite it"
         raise PortableError(msg)
     zip_path = distribution.download_zip(version)  # before the prompts, so they come together
-    features = _choose_extensions(args.extensions, distribution.update_site_features())
+    features = _choose_extensions(args.extensions, distribution.update_site_features(version))
     data_sources = _choose_data_sources(args.datasources, args.profile)
     targets = _choose_drivers(
         args.drivers,
