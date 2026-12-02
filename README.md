@@ -13,8 +13,8 @@ versions pile up, settings snapshots carry machine paths, and DBeaver's own layo
 
 This tool rebuilds the package from scratch on every run:
 
-- **Plugins**: installs every extension the DBeaver update site lists (Git, Office, Debugger…)
-  with DBeaver's own p2 director, without opening the GUI.
+- **Plugins**: installs the extensions the DBeaver update site lists (Git, Office, Debugger…),
+  all of them unless deselected, with DBeaver's own p2 director, without opening the GUI.
 - **Drivers**: ships the drivers the chosen data sources use, plus any named with `--drivers`.
   Reads each driver's library list from the new DBeaver version itself, takes the latest stable
   version from Maven Central (no previews; same flavor as DBeaver's tested default, such as
@@ -50,6 +50,7 @@ just build       # build DBeaver-<version>.7z in the current folder
 | --------------------------------------- | ------------------------------------------------------------------------------- |
 | `--datasources all\|none\|NAME…`        | Data sources to include, by name or id; asks when omitted                       |
 | `--drivers all\|none\|PROVIDER/DRIVER…` | Drivers to include besides those the chosen data sources use; asks when omitted |
+| `--extensions all\|none\|ID…`           | Update-site extensions to install (`git`, `office`, `debug`); asks, all checked |
 | `--list-drivers`                        | List the drivers of the latest release and exit                                 |
 | `--profile DIR`                         | DBeaverData folder to take data sources from (default `%APPDATA%\DBeaverData`)  |
 | `--output-dir DIR`                      | Folder for the archive (default: the current folder)                            |

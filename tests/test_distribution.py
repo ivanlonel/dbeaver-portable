@@ -25,6 +25,11 @@ CONTENT_XML = f"""<repository>
         <required name="loose.feature.group" range="[1.0,2.0)"/>
       </requires>
     </unit>
+    <unit id="org.jkiss.dbeaver.git.feature.feature.group" version="1.0.178.{QUALIFIER}">
+      <properties>
+        <property name="org.eclipse.equinox.p2.name" value="DBeaver Git support"/>
+      </properties>
+    </unit>
     <unit id="org.jkiss.dbeaver.office.feature.feature.group" version="1.1.227.{QUALIFIER}">
       <requires>
         <required name="x.feature.group" range="[1,1]"/>
@@ -40,6 +45,7 @@ def test_category_features_skip_the_ide_integration_and_loose_ranges() -> None:
     assert [str(f) for f in features] == [
         f"org.jkiss.dbeaver.git.feature.feature.group/1.0.178.{QUALIFIER}"
     ]
+    assert [(f.key, f.name) for f in features] == [("git", "DBeaver Git support")]
 
 
 def _patches(*numbers: int | str) -> str:
