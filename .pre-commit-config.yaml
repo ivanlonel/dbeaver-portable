@@ -118,10 +118,10 @@ repos:
           - mdit-py-plugins==0.7.0  # sync-with-uv
           - mdurl==0.1.2  # sync-with-uv
           - ruff==0.17.6  # sync-with-uv
-          - wcwidth==0.9.5  # sync-with-uv
+          - wcwidth==0.9.6  # sync-with-uv
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.3
+    rev: v2.31.4
     hooks:
       - id: pyproject-fmt
 
@@ -139,7 +139,7 @@ repos:
       - id: pylint
         # pylint's inference and import-order engines, pinned so they change only with uv.lock.
         additional_dependencies:
-          - astroid==4.3.4  # sync-with-uv
+          - astroid==4.4.0  # sync-with-uv
           - isort==9.0.2  # sync-with-uv
           - mccabe==0.7.0  # sync-with-uv
 
