@@ -44,7 +44,7 @@ test = [
 ]
 type = [
   "mypy[faster-cache]~=2.4.1",
-  "ty~=0.0.113",
+  "ty~=1.2.0",
   "types-defusedxml~=0.7.0",
 ]
 # Packages that are not installed in the local environment but run as pre-commit hooks. Listing them
