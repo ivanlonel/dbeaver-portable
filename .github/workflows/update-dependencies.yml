@@ -70,28 +70,28 @@ jobs:
       - name: prek – sync-with-uv (first pass)
         uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
         with:
-          prek-version: "v0.6.1"
+          prek-version: "v0.6.2"
           extra-args: --all-files --verbose --hook-stage manual sync-with-uv
         continue-on-error: true
 
       - name: prek – sync-with-uv (verify)
         uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
         with:
-          prek-version: "v0.6.1"
+          prek-version: "v0.6.2"
           extra-args: --all-files --verbose --hook-stage manual sync-with-uv
 
       # Make sure Renovate didn't upset pyproject-fmt by, e.g., misaligning comments.
       - name: prek – pyproject-fmt (first pass)
         uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
         with:
-          prek-version: "v0.6.1"
+          prek-version: "v0.6.2"
           extra-args: --all-files --verbose --hook-stage manual pyproject-fmt
         continue-on-error: true
 
       - name: prek – pyproject-fmt (verify)
         uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
         with:
-          prek-version: "v0.6.1"
+          prek-version: "v0.6.2"
           extra-args: --all-files --verbose --hook-stage manual pyproject-fmt
 
       # ── Step 2: hand the result to commit-hooks ───
